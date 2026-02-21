@@ -3,14 +3,16 @@ export const config = {
 };
 
 export default async function handler(req) {
-  // 1. 处理浏览器的跨域预检请求 (放行！)
+  // 1. 终极跨域安检放行（针对复杂的 POST 聊天请求）
   if (req.method === 'OPTIONS') {
     return new Response(null, {
-      status: 200,
+      status: 204,
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        // 关键修复：必须明确允许这些 Chatbox 特有的头部标签，不能只写 *
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-goog-api-key, x-goog-api-client',
+        'Access-Control-Max-Age': '86400',
       },
     });
   }
@@ -27,16 +29,24 @@ export default async function handler(req) {
     init.body = req.body;
   }
 
-  // 2. 撕掉国内 IP 的追踪快递单
+  // 2. 撕掉追踪单，并删掉可能引起冲突的 Host 头
   init.headers.delete("x-forwarded-for");
   init.headers.delete("x-real-ip");
+  init.headers.delete("host");
 
-  const newReq = new Request(url.toString(), init);
-  const response = await fetch(newReq);
-
-  // 3. 在谷歌的返回结果上，盖个允许跨域的章发回给 Chatbox
-  const newResponse = new Response(response.body, response);
-  newResponse.headers.set('Access-Control-Allow-Origin', '*');
-  
-  return newResponse;
+  try {
+    const response = await fetch(url.toString(), init);
+    
+    // 3. 完美回传打字机流式数据
+    const newHeaders = new Headers(response.headers);
+    newHeaders.set('Access-Control-Allow-Origin', '*');
+    
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: newHeaders
+    });
+  } catch (error) {
+    return new Response(JSON.stringify({ error: error.message }), { status: 500 });
+  }
 }
